@@ -375,23 +375,29 @@ static bool perf_pt_preflight(void)
 	          perf_pt_pmu_type, perf_pt_num_address_ranges,
 	          (int)perf_pt_has_cr3_filtering, (int)perf_pt_cr3_write_path);
 
-	if (perf_pt_has_cr3_filtering && !perf_pt_cr3_write_path) {
-		/*
-		A warning, not a failure. A target that never calls pt_set_cr3 (a
-		single process guest, or an A/B run comparing address range coverage
-		only) is still perfectly valid on this kernel, so refusing to start
-		would block work that does not need CR3. The abort lives in
-		perf_configure_cr3(), at the point where the missing capability
-		actually matters.
-		*/
-		nyx_warn("perf PT: this CPU supports CR3 filtering but the kernel does "
-		         "not accept the cr3_filter bit, so pt_set_cr3() will fail. Targets "
-		         "needing per process filtering require the "
-		         "IA32_RTIT_CR3_MATCH write path patch.\n");
-	}
-
 	perf_pt_preflight_done = true;
 	return true;
+}
+
+bool perf_pt_available(void)
+{
+	return access(PT_PMU_TYPE_PATH, R_OK) == 0;
+}
+
+/*
+Runs the preflight at device realize time instead of at the first
+perf_setup(), so a host that cannot trace (perf_event_paranoid, pt_mode)
+stops with its fix before the fuzzer reports itself as running, rather than
+being mistaken for a kernel without the CR3 patch.
+*/
+bool perf_pt_cr3_hw_available(void)
+{
+	if (!perf_pt_preflight()) {
+		nyx_abort("perf PT: preflight failed, refusing to start. See the "
+		          "messages above, or pass -global nyx.pt_backend=none to "
+		          "run without Intel PT.\n");
+	}
+	return perf_pt_cr3_write_path;
 }
 
 /*

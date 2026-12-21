@@ -97,10 +97,12 @@ typedef struct nyx_interface_state {
 
     uint32_t aux_buffer_size;
 
-    /* "vmx" (default) or "perf"; see nyx/pt_backend.h */
+    /* "vmx", "perf" or "none"; unset: vmx with the Nyx KVM module, else perf
+     * if the host has the intel_pt PMU. See nyx/pt_backend.h */
     char *pt_backend;
 
-    /* "hw" (default) or "sw", perf backend only; see nyx/pt_backend.h */
+    /* "hw" or "sw" (perf backend only); unset: hw if the kernel can program
+     * the CR3 filter, else sw. See nyx/pt_backend.h */
     char *pt_cr3_filter_mode;
 } nyx_interface_state;
 
@@ -490,12 +492,18 @@ static void nyx_realize(DeviceState *dev, Error **errp)
     }
 
     /*
-    Backend selection. Left alone unless the user asked for something, so a
-    command line that predates this option behaves exactly as before, and so a
-    host without the Nyx KVM module still gets PT_BACKEND_NONE from the
-    capability probe in kvm_init() rather than having it overwritten here.
+    Backend selection. Without an explicit pt_backend, keep what kvm_init()'s
+    capability probe chose (vmx with the Nyx KVM module), except that a host
+    without the module but with the intel_pt PMU traces through perf instead
+    of running without PT.
     */
-    if (s->pt_backend) {
+    if (!s->pt_backend) {
+        pt_kind = pt_backend_kind;
+        if (pt_kind == PT_BACKEND_NONE && perf_pt_available()) {
+            pt_kind = PT_BACKEND_PERF;
+        }
+    }
+    {
         pt_backend_kind_t kind = pt_kind;
 
         if (kind == PT_BACKEND_PERF && pt_backend_kind == PT_BACKEND_NONE) {
@@ -522,7 +530,25 @@ static void nyx_realize(DeviceState *dev, Error **errp)
         }
 
         pt_backend_select(kind);
-        nyx_debug("PT backend: %s\n", pt_backend_kind_to_string(kind));
+        fprintf(stderr, "[QEMU-Nyx] PT backend: %s\n", pt_backend_kind_to_string(kind));
+    }
+
+    /*
+    Without an explicit pt_cr3_filter_mode, filter in hardware when the kernel
+    can program IA32_RTIT_CR3_MATCH through perf and in libxdc otherwise.
+    Asking for hw on a kernel that cannot do it fails here rather than at the
+    first SUBMIT_CR3, well into a campaign.
+    */
+    if (pt_backend_kind == PT_BACKEND_PERF) {
+        if (!s->pt_cr3_filter_mode) {
+            cr3_filter_kind = perf_pt_cr3_hw_available() ? PT_CR3_FILTER_HW :
+                                                           PT_CR3_FILTER_SW;
+        } else if (cr3_filter_kind == PT_CR3_FILTER_HW &&
+                   !perf_pt_cr3_hw_available()) {
+            nyx_abort("pt_cr3_filter_mode=hw: this kernel does not accept the "
+                      "perf cr3_filter bit (IA32_RTIT_CR3_MATCH write path "
+                      "patch missing). Use pt_cr3_filter_mode=sw.\n");
+        }
     }
 
     /*
@@ -538,7 +564,8 @@ static void nyx_realize(DeviceState *dev, Error **errp)
         nyx_abort("pt_cr3_filter_mode=sw requires pt_backend=perf\n");
     }
     pt_cr3_filter_mode = cr3_filter_kind;
-    nyx_debug("PT CR3 filter mode: %s\n", pt_cr3_filter_mode_to_string(cr3_filter_kind));
+    fprintf(stderr, "[QEMU-Nyx] PT CR3 filter mode: %s\n",
+            pt_cr3_filter_mode_to_string(cr3_filter_kind));
 
     check_available_ipt_ranges(s);
 

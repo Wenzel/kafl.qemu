@@ -276,7 +276,8 @@ int pt_set_cr3(CPUState *cpu, uint64_t val, bool hmp_mode)
 	if (pt_cr3_filter_mode == PT_CR3_FILTER_SW) {
 		GET_GLOBAL_STATE()->pt_c3_filter = val;
 		if (GET_GLOBAL_STATE()->decoder) {
-			libxdc_enable_cr3_filter(GET_GLOBAL_STATE()->decoder, true, val);
+			/* CR3 0 means "no filter", as in hardware mode. */
+			libxdc_enable_cr3_filter(GET_GLOBAL_STATE()->decoder, val != 0, val);
 		}
 		return 0;
 	}
@@ -387,13 +388,14 @@ void pt_init_decoder(CPUState *cpu)
 		/*
 		Software CR3 filtering only makes sense here: it needs the same host
 		wide, PIP carrying stream the NR filter above needs. target_cr3 starts
-		at whatever pt_c3_filter currently holds (usually 0, i.e. suppress
-		until the guest submits a real CR3 via pt_set_cr3(), which re-enables
-		this with the real value); nyx_realize() already refused
-		pt_cr3_filter_mode=sw against any other backend.
+		at whatever pt_c3_filter currently holds (usually 0, i.e. no filter,
+		as in hardware mode, until the guest submits a real CR3 via
+		pt_set_cr3()); nyx_realize() already refused pt_cr3_filter_mode=sw
+		against any other backend.
 		*/
 		if (pt_cr3_filter_mode == PT_CR3_FILTER_SW) {
-			libxdc_enable_cr3_filter(GET_GLOBAL_STATE()->decoder, true,
+			libxdc_enable_cr3_filter(GET_GLOBAL_STATE()->decoder,
+			                          GET_GLOBAL_STATE()->pt_c3_filter != 0,
 			                          GET_GLOBAL_STATE()->pt_c3_filter);
 			nyx_debug("PT: libxdc CR3 filtering enabled for the %s backend "
 			          "(target=0x%lx)\n",

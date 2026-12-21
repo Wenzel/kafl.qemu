@@ -160,6 +160,11 @@ const char *pt_backend_kind_to_string(pt_backend_kind_t kind);
 extern const pt_backend_t pt_backend_vmx;
 extern const pt_backend_t pt_backend_perf;
 
+/* intel_pt PMU present on this host. */
+bool perf_pt_available(void);
+/* Kernel accepts the cr3_filter bit. Aborts if the host cannot use perf PT. */
+bool perf_pt_cr3_hw_available(void);
+
 /*
 How the target CR3 given to pt_set_cr3() gets enforced. Only meaningful for
 the perf backend; traces_vmx_root is what actually gates it (see
