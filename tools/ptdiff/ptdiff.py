@@ -63,7 +63,20 @@ CALIB_SLACK = 1.5
 # kafl debug and no option list has to be mirrored here.
 OWN_ARGS = ("--corpus", "--backends", "--limit", "--report", "--repeat",
             "--save-cores", "--baseline-tolerance", "--dump-edges",
-            "--calibrate", "--keep-workdirs")
+            "--calibrate", "--keep-workdirs", "--bridge-qemu")
+
+# The "bridge" arm: a qemu-libafl-bridge build with the nyx device, given by
+# --bridge-qemu. Every other arm runs the QEMU-Nyx 4.2 binary of the kafl
+# config. The CPU is the named model closest to 4.2's kAFL64-Hypervisor
+# (Haswell without RDRAND, stepping 4), so that the guest kernel takes the same
+# CPU-feature-dependent paths in both; the last 16 bytes of the model-id are
+# what nyx_api.h reads to pick the VMware backdoor.
+BRIDGE_BASE = ('-accel kvm -machine pc,vmport=off -cpu Haswell-noTSX,-rdrand,stepping=4,'
+               'model-id="Intel Core (Haswell)            NYX vCPU (NO-PT)" '
+               '-no-reboot -net none -display none')
+# [qemu_path, qemu_base] of the kafl config, [path] of --bridge-qemu: set by main().
+legacy_qemu = []
+bridge_qemu = []
 
 
 # Own arguments that take no value. Splitting has to know about these, because
@@ -129,6 +142,7 @@ def parse_own(argv):
     # inspecting serial logs or PT dumps by hand, and mind that every one costs
     # about the guest RAM size.
     ap.add_argument("--keep-workdirs", action="store_true", default=False)
+    ap.add_argument("--bridge-qemu", default=None)
     return ap.parse_args(argv)
 
 
@@ -277,9 +291,14 @@ def run_arm(backend, inputs, base_workdir, dump_edges=None, keep_workdir=False):
     # want per arm. Setting it here rather than calling shutil.rmtree ourselves
     # keeps a single code path responsible for the workdir layout.
     # "stock" means: add nothing. Any other name selects a backend explicitly.
-    extra = "" if backend == "stock" else ("-global nyx.pt_backend=%s" % backend)
+    extra = "" if backend in ("stock", "bridge") else ("-global nyx.pt_backend=%s" % backend)
+    qemu_path, qemu_base = legacy_qemu
+    if backend == "bridge":
+        qemu_path, qemu_base = bridge_qemu[0], BRIDGE_BASE
 
     settings.update({
+        "qemu_path": qemu_path,
+        "qemu_base": qemu_base,
         "workdir": workdir,
         "purge": True,
         "resume": False,
@@ -803,6 +822,13 @@ def main():
 
     backends = [b.strip() for b in own.backends.split(",") if b.strip()]
     base_workdir = settings.workdir
+    legacy_qemu[:] = [settings.qemu_path, settings.qemu_base]
+    if "bridge" in backends:
+        if not own.bridge_qemu:
+            print("the bridge arm needs --bridge-qemu <qemu-system-x86_64>",
+                  file=sys.stderr)
+            return 2
+        bridge_qemu[:] = [own.bridge_qemu]
 
     if own.dump_edges:
         logger.warning("--dump-edges is set: trace_cb rewires the edge callback "
@@ -845,6 +871,8 @@ def main():
                             keep_workdir=own.keep_workdirs))
 
         rc = compare_calibrated(inputs, backends, sessions)
+        save_cores(own.save_cores, inputs, backends,
+                   {be: sessions[be][0] for be in backends})
 
         # Also print the old per-input view from round 0, since the calibrated
         # criterion reports differences without saying how big the cores were.
