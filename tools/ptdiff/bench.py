@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Per-execution cost of QEMU builds on fixed inputs.
 
-    bench.py --qemu 4.2=<qemu-nyx-4.2> --qemu nyx=<bridge build> ... \
+    bench.py --qemu 4.2=<qemu-nyx-4.2> --qemu nyx=<bridge build>[::<extra QEMU args>] ... \
         --inputs a.img,b.bin [--execs 2000] [--boots 3] [--json out.json] \
         [every kafl debug argument for the target]
 
@@ -88,10 +88,11 @@ def syscalls_per_exec(log, execs):
 
 def run(name, path, legacy_base, input_path, execs, workdir, strace_log=None):
     """One boot: returns (ms per execution, executions flagged pt_overflow)."""
+    path, _, extra = path.partition("::")
     qemu_path = strace_wrapper(path, strace_log) if strace_log else path
     settings.update({
         "qemu_path": qemu_path,
-        "qemu_base": legacy_base if qemu_is_legacy(path) else ptdiff.BRIDGE_BASE,
+        "qemu_base": (legacy_base if qemu_is_legacy(path) else ptdiff.BRIDGE_BASE) + " " + extra,
         "workdir": "%s_%s" % (workdir.rstrip("/"), name),
         "purge": True,
         "resume": False,
