@@ -56,7 +56,8 @@ cow_cache_t *cow_cache_new(const char *filename)
                                     MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
     assert(self->data_secondary_tmp != MAP_FAILED);
 
-    self->filename             = strdup(basename(filename));
+    /* NULL for anonymous backends, such as the overlay -drive snapshot=on creates */
+    self->filename             = strdup(filename ? basename(filename) : "anonymous");
     self->offset_primary       = 0;
     self->offset_secondary     = 0;
     self->offset_secondary_tmp = 0;
