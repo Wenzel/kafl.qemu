@@ -2447,6 +2447,23 @@ bool kvm_nyx_no_pt_mode(void)
 
 static int handle_vmware_hypercall(struct kvm_run *run, CPUState *cpu)
 {
+    /*
+    For an out from ring 0 (fast PIO, Linux 5.1+), KVM leaves RIP on the out
+    until the next KVM_RUN completes the I/O. Complete it now, without entering
+    the guest, so that RIP is past the out, as it is past vmcall with KVM-PT and
+    past an out the VMware #GP emulation handled (ring 3): adjust_rip() steps
+    back over it for the snapshot, and a reload must not find this out still
+    pending. Without this, the root snapshot resumed one byte before the out,
+    mid-instruction.
+
+    immediate_exit stays set, as after a kick: clearing it here could erase a
+    kick from another thread. kvm_cpu_exec() consumes it on the next KVM_RUN.
+    */
+    assert(kvm_immediate_exit);
+    kvm_cpu_kick_self();
+    int r = kvm_vcpu_ioctl(cpu, KVM_RUN, 0);
+    assert(r == -EINTR);
+
     kvm_arch_get_registers_fast(cpu);
 
     X86CPU      *x86_cpu = X86_CPU(cpu);
