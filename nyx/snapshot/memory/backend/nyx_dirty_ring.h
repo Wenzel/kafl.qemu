@@ -26,6 +26,7 @@ typedef struct slot_s {
 typedef struct nyx_dirty_ring_s {
     slot_t *kvm_region_slots;
     uint8_t kvm_region_slots_num;
+    uint8_t smm_slots_base; /* index of the first SMM address space slot, 0: none */
 
 } nyx_dirty_ring_t;
 
