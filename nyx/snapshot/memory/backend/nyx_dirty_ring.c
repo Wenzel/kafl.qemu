@@ -106,10 +106,16 @@ static inline void dirty_ring_collect(nyx_dirty_ring_t          *self,
                                       uint64_t                   slot,
                                       uint64_t                   gfn)
 {
-    /* sanity check */
-    assert((slot & 0xFFFF0000) == 0);
+    /* KVM tags the slot with its address space: 1 is SMM, appended after 0 */
+    uint64_t as_id = slot >> 16;
+    assert(as_id < 2 && (as_id == 0 || self->smm_slots_base));
 
-    slot_t *kvm_region_slot = &self->kvm_region_slots[slot & 0xFFFF];
+    /* a memslot unknown at init must not land in the other address space's slots */
+    uint64_t index = (as_id ? self->smm_slots_base : 0) + (slot & 0xFFFF);
+    assert(index < (as_id || !self->smm_slots_base ? self->kvm_region_slots_num :
+                                                     self->smm_slots_base));
+
+    slot_t *kvm_region_slot = &self->kvm_region_slots[index];
 
     if (test_and_set_bit(gfn, (void *)kvm_region_slot->bitmap) == false) {
         kvm_region_slot->stack[kvm_region_slot->stack_ptr] = gfn;
@@ -176,39 +182,36 @@ static void dirty_ring_flush(int vm_fd)
     assert(ret == cleared);
 }
 
-/* init operation */
-nyx_dirty_ring_t *nyx_dirty_ring_init(shadow_memory_t *shadow_memory)
+static int count_slots(KVMMemoryListener *kml)
 {
-    nyx_dirty_ring_t *self = malloc(sizeof(nyx_dirty_ring_t));
-    memset(self, 0, sizeof(nyx_dirty_ring_t));
-
-    assert(kvm_state);
-
-
-    KVMMemoryListener *kml = kvm_get_kml(0);
-    KVMSlot           *mem;
-
-    for (int i = 0; i < kvm_get_max_memslots(); i++) {
-        mem = &kml->slots[i];
-
-        if (mem->start_addr == 0 && mem->memory_size == 0) {
-            break;
-        }
-
-        self->kvm_region_slots_num++;
+    int n = 0;
+    while (kml && n < kvm_get_max_memslots() &&
+           (kml->slots[n].start_addr || kml->slots[n].memory_size))
+    {
+        n++;
     }
+    return n;
+}
 
-    self->kvm_region_slots = malloc(sizeof(slot_t) * self->kvm_region_slots_num);
-    memset(self->kvm_region_slots, 0, sizeof(slot_t) * self->kvm_region_slots_num);
+/*
+Fill kvm_region_slots[base..] from the memslots of one KVM address space. The
+SMM address space maps the same guest-physical RAM (and SMRAM, hidden from
+address space 0), so its slots resolve to shadow memory regions the same way.
+*/
+static void init_slots(nyx_dirty_ring_t  *self,
+                       shadow_memory_t   *shadow_memory,
+                       KVMMemoryListener *kml,
+                       int                base)
+{
+    KVMSlot *mem;
 
-    for (int i = 0; i < kvm_get_max_memslots(); i++) {
-        mem = &kml->slots[i];
+    for (int s = 0; s < count_slots(kml); s++) {
+        int i = base + s;
+        mem   = &kml->slots[s];
 
-        if (mem->start_addr == 0 && mem->memory_size == 0) {
-            break;
-        }
-
-        self->kvm_region_slots[i].enabled = (mem->flags & KVM_MEM_READONLY) == 0;
+        /* a deleted memslot keeps its start_addr, with a size of 0 */
+        self->kvm_region_slots[i].enabled =
+            (mem->flags & KVM_MEM_READONLY) == 0 && mem->memory_size;
         self->kvm_region_slots[i].bitmap  = malloc(BITMAP_SIZE(mem->memory_size));
         self->kvm_region_slots[i].stack = malloc(DIRTY_STACK_SIZE(mem->memory_size));
 
@@ -240,6 +243,30 @@ nyx_dirty_ring_t *nyx_dirty_ring_init(shadow_memory_t *shadow_memory)
             }
             assert(ram_region_found);
         }
+    }
+}
+
+/* init operation */
+nyx_dirty_ring_t *nyx_dirty_ring_init(shadow_memory_t *shadow_memory)
+{
+    nyx_dirty_ring_t *self = malloc(sizeof(nyx_dirty_ring_t));
+    memset(self, 0, sizeof(nyx_dirty_ring_t));
+
+    assert(kvm_state);
+
+    KVMMemoryListener *kml     = kvm_get_kml(0);
+    KVMMemoryListener *smm_kml = kvm_get_kml(1);
+    int                n       = count_slots(kml);
+    int                n_smm   = count_slots(smm_kml);
+
+    assert(n + n_smm <= UINT8_MAX);
+    self->kvm_region_slots_num = n + n_smm;
+    self->smm_slots_base       = n_smm ? n : 0;
+    self->kvm_region_slots     = calloc(n + n_smm, sizeof(slot_t));
+
+    init_slots(self, shadow_memory, kml, 0);
+    if (n_smm) {
+        init_slots(self, shadow_memory, smm_kml, n);
     }
 
 #ifdef DEBUG__PRINT_DIRTY_RING

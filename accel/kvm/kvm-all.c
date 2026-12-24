@@ -394,9 +394,10 @@ int kvm_get_vm_fd(KVMState *s)
     return s->vmfd;
 }
 
+/* NULL for an address space KVM or the machine does not have (SMM: as_id 1) */
 KVMMemoryListener *kvm_get_kml(int as_id)
 {
-    return kvm_state->as[as_id].ml;
+    return as_id < kvm_state->nr_as ? kvm_state->as[as_id].ml : NULL;
 }
 // clang-format off
 #endif
