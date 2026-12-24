@@ -1032,7 +1032,12 @@ static int pflash_post_load(void *opaque, int version_id)
 {
     PFlashCFI01 *pfl = opaque;
 
-    if (!pfl->ro) {
+    /*
+    QEMU-Nyx replays post_load on every restore, so it can run twice before
+    the next VM start: a second handler would be freed by the first one's
+    postload_update_cb while vm_state_notify() still holds it as next entry.
+    */
+    if (!pfl->ro && !pfl->vmstate) {
         pfl->vmstate = qemu_add_vm_change_state_handler(postload_update_cb,
                                                         pfl);
     }
