@@ -2141,6 +2141,12 @@ static void register_smram_listener(Notifier *n, void *unused)
                                  &smram_address_space, 1);
 }
 
+/* System memory with SMRAM on top, NULL until the SMM machine is set up */
+AddressSpace *kvm_smram_address_space(void)
+{
+    return smram_address_space.root ? &smram_address_space : NULL;
+}
+
 int kvm_arch_init(MachineState *ms, KVMState *s)
 {
     uint64_t identity_base = 0xfffbc000;
