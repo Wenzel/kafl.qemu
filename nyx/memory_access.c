@@ -27,6 +27,7 @@ along with QEMU-PT.  If not, see <http://www.gnu.org/licenses/>.
 #include "qemu/rcu_queue.h"
 #include "sysemu/sysemu.h"
 #include "cpu.h"
+#include "kvm_i386.h"
 
 #include "debug.h"
 #include "memory_access.h"
@@ -965,10 +966,16 @@ bool dump_page_cr3_snapshot(uint64_t address, uint8_t *data, CPUState *cpu, uint
 bool dump_page_cr3_ht(uint64_t address, uint8_t *data, CPUState *cpu, uint64_t cr3)
 {
     hwaddr phys_addr = (hwaddr)get_paging_phys_addr(cpu, cr3, address);
-    int    asidx     = cpu_asidx_from_attrs(cpu, MEMTXATTRS_UNSPECIFIED);
+    /*
+    Traced SMM code lives in SMRAM, which address space 0 hides: read through
+    the SMRAM view when the machine has one, normal memory plus SMRAM.
+    */
+    AddressSpace *as = kvm_smram_address_space();
+    if (!as) {
+        as = cpu_get_address_space(cpu, cpu_asidx_from_attrs(cpu, MEMTXATTRS_UNSPECIFIED));
+    }
     if (phys_addr == INVALID_ADDRESS ||
-        address_space_rw(cpu_get_address_space(cpu, asidx), phys_addr,
-                         MEMTXATTRS_UNSPECIFIED, data, 0x1000, 0))
+        address_space_rw(as, phys_addr, MEMTXATTRS_UNSPECIFIED, data, 0x1000, 0))
     {
         if (phys_addr != INVALID_ADDRESS) {
             nyx_warn("%s: Read failed for virt addr %lx (phys: %lx)\n", __func__,
