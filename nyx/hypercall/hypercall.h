@@ -93,6 +93,24 @@ bool check_bitmap_byte(uint32_t value);
     "\xFA\xB8\x1F\x00\x00\x00\xBB\x09\x00\x00\x00\xB9\x00\x00\x00\x00\x0F\x01\xC1" \
     "\xF4"
 
+/*
+ * The same notifiers for a stock KVM, which does not forward vmcall to QEMU:
+ * through the VMware backdoor, as kAFL_hypercall() in nyx_api.h. One encoding
+ * for x86-32 and x86-64.
+ * fa                      cli
+ * b8 1f 80 80 80          mov    $0x8080801f,%eax
+ * bb 08 00 00 00          mov    $0x8,%ebx          (0x9 for KASAN)
+ * 31 c9                   xor    %ecx,%ecx
+ * 66 ba 58 56             mov    $0x5658,%dx
+ * ef                      out    %eax,(%dx)
+ * f4                      hlt
+ */
+#define PAYLOAD_BUFFER_SIZE_BACKDOOR 19
+#define PANIC_PAYLOAD_BACKDOOR \
+    "\xFA\xB8\x1F\x80\x80\x80\xBB\x08\x00\x00\x00\x31\xC9\x66\xBA\x58\x56\xEF\xF4"
+#define KASAN_PAYLOAD_BACKDOOR \
+    "\xFA\xB8\x1F\x80\x80\x80\xBB\x09\x00\x00\x00\x31\xC9\x66\xBA\x58\x56\xEF\xF4"
+
 void pt_setup_program(void *ptr);
 void pt_setup_snd_handler(void (*tmp)(char, void *), void *tmp_s);
 void pt_setup_ip_filters(uint8_t filter_id, uint64_t start, uint64_t end);
