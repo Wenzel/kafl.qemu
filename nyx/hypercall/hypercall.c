@@ -431,6 +431,12 @@ static void handle_hypercall_kafl_submit_panic(struct kvm_run *run,
     if (hypercall_enabled) {
         nyx_debug_p(CORE_PREFIX, "Panic address: %lx\n", hypercall_arg);
 
+        if (kvm_nyx_no_pt_mode()) {
+            write_virtual_memory(hypercall_arg, (uint8_t *)PANIC_PAYLOAD_BACKDOOR,
+                                 PAYLOAD_BUFFER_SIZE_BACKDOOR, cpu);
+            return;
+        }
+
         switch (get_current_mem_mode(cpu)) {
         case mm_32_protected:
         case mm_32_paging:
@@ -456,6 +462,12 @@ static void handle_hypercall_kafl_submit_kasan(struct kvm_run *run,
 {
     if (hypercall_enabled) {
         nyx_debug_p(CORE_PREFIX, "kASAN address:\t%lx\n", hypercall_arg);
+
+        if (kvm_nyx_no_pt_mode()) {
+            write_virtual_memory(hypercall_arg, (uint8_t *)KASAN_PAYLOAD_BACKDOOR,
+                                 PAYLOAD_BUFFER_SIZE_BACKDOOR, cpu);
+            return;
+        }
 
         switch (get_current_mem_mode(cpu)) {
         case mm_32_protected:
