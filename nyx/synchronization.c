@@ -168,17 +168,14 @@ static inline void handle_tmp_snapshot_state(void)
     }
 }
 
-static inline bool synchronization_check_page_not_found(void)
+static inline void synchronization_check_page_not_found(void)
 {
-    bool failure = false;
-
     /* a page is missing in the current execution */
     if (GET_GLOBAL_STATE()->decoder_page_fault) {
         set_page_not_found_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer,
                                          GET_GLOBAL_STATE()->decoder_page_fault_addr);
         GET_GLOBAL_STATE()->decoder_page_fault      = false;
         GET_GLOBAL_STATE()->decoder_page_fault_addr = 0;
-        failure                                     = true;
     }
 
     /* page was dumped during this execution */
@@ -187,10 +184,7 @@ static inline bool synchronization_check_page_not_found(void)
         kvm_vcpu_ioctl(qemu_get_cpu(0), KVM_VMX_PT_DISABLE_PAGE_DUMP_CR3);
         kvm_vcpu_ioctl(qemu_get_cpu(0), KVM_VMX_PT_DISABLE_MTF);
         reset_page_not_found_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer);
-        failure = true;
     }
-
-    return failure;
 }
 
 void synchronization_unlock(void)
@@ -234,9 +228,12 @@ void synchronization_lock(void)
                                           runtime_sec, runtime_usec,
                                           GET_GLOBAL_STATE()->num_dirty_pages);
 
-    if (synchronization_check_page_not_found()) {
-        set_success_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer, 0);
-    }
+    /*
+    A trace that cannot be decoded only makes the coverage incomplete: keep the
+    result code, it may be a crash. It is reset below, when the next execution
+    starts.
+    */
+    synchronization_check_page_not_found();
 
     if (qemu_get_cpu(0)->intel_pt_run_trashed) {
         set_pt_overflow_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer);
@@ -310,7 +307,6 @@ void synchronization_lock_asan_found(void)
     if (!in_fuzzing_loop) {
         nyx_warn("<%d-%ld>\t%s [NOT IN FUZZING LOOP]\n", getpid(), run_counter,
                  __func__);
-        set_success_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer, 0);
     }
 
     pt_disable(qemu_get_cpu(0), false);
@@ -328,11 +324,6 @@ void synchronization_lock_timeout_found(void)
 {
     // nyx_debug("<%d>\t%s\n", getpid(), __func__);
 
-    if (!in_fuzzing_loop) {
-        // nyx_warn("<%d-%ld>\t%s [NOT IN FUZZING LOOP]\n", getpid(), run_counter, __func__);
-        set_success_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer, 0);
-    }
-
     pt_disable(qemu_get_cpu(0), false);
 
     handle_tmp_snapshot_state();
@@ -349,7 +340,6 @@ void synchronization_lock_shutdown_detected(void)
     if (!in_fuzzing_loop) {
         nyx_warn("<%d-%ld>\t%s [NOT IN FUZZING LOOP]\n", getpid(), run_counter,
                  __func__);
-        set_success_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer, 0);
     }
 
     pt_disable(qemu_get_cpu(0), false);
@@ -404,11 +394,6 @@ void synchronization_cow_full_detected(void)
 void synchronization_disable_pt(CPUState *cpu)
 {
     // nyx_trace();
-    if (!in_fuzzing_loop) {
-        // nyx_warn("<%d-%ld>\t%s [NOT IN FUZZING LOOP]\n", getpid(), run_counter, __func__);
-        set_success_auxiliary_result_buffer(GET_GLOBAL_STATE()->auxilary_buffer, 0);
-    }
-
     pt_disable(qemu_get_cpu(0), false);
 
     handle_tmp_snapshot_state();
