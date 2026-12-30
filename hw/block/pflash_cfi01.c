@@ -456,6 +456,18 @@ static uint32_t pflash_read(PFlashCFI01 *pfl, hwaddr offset,
 static void pflash_update(PFlashCFI01 *pfl, int offset,
                           int size)
 {
+#ifdef QEMU_NYX
+    /*
+     * QEMU-Nyx: guests read flash from pfl->storage, and fast-reload
+     * snapshots save/restore pfl->storage directly (see nyx pflash.bin).
+     * Syncing every 8-byte guest program/erase command to the block
+     * backend costs ~34k blk_pwrite calls for one successful FTW update
+     * and nothing ever reads the backend again.
+     */
+    (void)pfl;
+    (void)offset;
+    (void)size;
+#else
     int offset_end;
     if (pfl->blk) {
         offset_end = offset + size;
@@ -465,6 +477,7 @@ static void pflash_update(PFlashCFI01 *pfl, int offset,
         blk_pwrite(pfl->blk, offset, pfl->storage + offset,
                    offset_end - offset, 0);
     }
+#endif
 }
 
 static inline void pflash_data_write(PFlashCFI01 *pfl, hwaddr offset,
