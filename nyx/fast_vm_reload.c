@@ -67,6 +67,40 @@ FastReloadMemoryMode mode = RELOAD_MEMORY_MODE_DEBUG;
 
 /* basic operations */
 
+extern uint64_t nyx_pflash_snapshot_total_size(void);
+extern void nyx_pflash_snapshot_save(uint8_t *buf);
+extern void nyx_pflash_snapshot_restore(const uint8_t *buf);
+
+static void
+fast_reload_pflash_init(fast_reload_t *self, const char *folder, bool pre_snapshot)
+{
+    (void)pre_snapshot;
+    self->pflash_snapshot      = NULL;
+    self->pflash_snapshot_size = nyx_pflash_snapshot_total_size();
+    if (self->pflash_snapshot_size == 0) {
+        return;
+    }
+    self->pflash_snapshot = malloc(self->pflash_snapshot_size);
+    assert(self->pflash_snapshot != NULL);
+
+    if (folder != NULL) {
+        char *path;
+        assert(asprintf(&path, "%s/pflash.bin", folder) != -1);
+        FILE *f = fopen(path, "rb");
+        if (f != NULL) {
+            size_t n = fread(self->pflash_snapshot, 1, self->pflash_snapshot_size, f);
+            fclose(f);
+            if (n == self->pflash_snapshot_size) {
+                free(path);
+                return;
+            }
+            nyx_warn("pflash snapshot size mismatch in %s, capturing current state\n", path);
+        }
+        free(path);
+    }
+    nyx_pflash_snapshot_save(self->pflash_snapshot);
+}
+
 static void fast_snapshot_init_operation(fast_reload_t *self,
                                          const char    *snapshot_folder,
                                          bool           pre_snapshot)
@@ -113,6 +147,8 @@ static void fast_snapshot_init_operation(fast_reload_t *self,
     } else {
         self->block_state = nyx_block_snapshot_init();
     }
+
+    fast_reload_pflash_init(self, snapshot_folder, pre_snapshot);
 
     memory_global_dirty_log_start();
     if (!pre_snapshot) {
@@ -164,6 +200,9 @@ static void fast_snapshot_restore_operation(fast_reload_t *self)
     num_dirty_pages += nyx_snapshot_user_fdl_restore(self->fdl_user_state,
                                                      self->shadow_memory_state,
                                                      self->blocklist);
+    if (self->pflash_snapshot != NULL) {
+        nyx_pflash_snapshot_restore(self->pflash_snapshot);
+    }
     GET_GLOBAL_STATE()->num_dirty_pages = num_dirty_pages;
 }
 
@@ -329,6 +368,18 @@ void fast_reload_serialize_to_file(fast_reload_t *self,
     /* block device state */
     nyx_block_snapshot_serialize(self->block_state, folder);
 
+    /* QEMU-Nyx: writable pflash contents */
+    if (self->pflash_snapshot != NULL && self->pflash_snapshot_size > 0) {
+        char *path;
+        assert(asprintf(&path, "%s/pflash.bin", folder) != -1);
+        FILE *f = fopen(path, "wb");
+        assert(f != NULL);
+        size_t n = fwrite(self->pflash_snapshot, 1, self->pflash_snapshot_size, f);
+        fclose(f);
+        free(path);
+        assert(n == self->pflash_snapshot_size);
+    }
+
     /* NYX's state */
     serialize_state(folder, is_pre_snapshot);
 
@@ -363,6 +414,10 @@ static void fast_reload_create_from_snapshot(fast_reload_t *self,
     }
 
     fast_snapshot_init_operation(self, folder, pre_snapshot);
+
+    if (self->pflash_snapshot != NULL) {
+        nyx_pflash_snapshot_restore(self->pflash_snapshot);
+    }
 
     rcu_read_unlock();
 

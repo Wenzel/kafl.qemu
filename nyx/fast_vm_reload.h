@@ -75,6 +75,10 @@ typedef struct fast_reload_s {
 
     nyx_block_t *block_state;
 
+    /* QEMU-Nyx: writable pflash contents, not in the RAM snapshot */
+    uint8_t *pflash_snapshot;
+    uint64_t pflash_snapshot_size;
+
     bool root_snapshot_created;
     bool incremental_snapshot_enabled;
 

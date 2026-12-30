@@ -99,6 +99,64 @@ struct PFlashCFI01 {
     bool old_multiple_chip_handling;
 };
 
+/* QEMU-Nyx: pflash storage is not covered by the guest-RAM fast-reload
+ * snapshot, so keep a copy of writable pflash contents alongside it. */
+#define NYX_PFLASH_MAX_DEVICES 8
+typedef struct NyxPFlashReg {
+    PFlashCFI01 *pfl;
+    uint64_t     len;
+} NyxPFlashReg;
+static NyxPFlashReg nyx_pflash_devs[NYX_PFLASH_MAX_DEVICES];
+static int           nyx_pflash_dev_count;
+
+static void
+nyx_pflash_snapshot_register(PFlashCFI01 *pfl, uint64_t len)
+{
+    if (nyx_pflash_dev_count < NYX_PFLASH_MAX_DEVICES) {
+        nyx_pflash_devs[nyx_pflash_dev_count].pfl = pfl;
+        nyx_pflash_devs[nyx_pflash_dev_count].len = len;
+        nyx_pflash_dev_count++;
+    }
+}
+
+uint64_t
+nyx_pflash_snapshot_total_size(void)
+{
+    uint64_t total = 0;
+    for (int i = 0; i < nyx_pflash_dev_count; i++) {
+        if (!nyx_pflash_devs[i].pfl->ro) {
+            total += nyx_pflash_devs[i].len;
+        }
+    }
+    return total;
+}
+
+void
+nyx_pflash_snapshot_save(uint8_t *buf)
+{
+    uint64_t off = 0;
+    for (int i = 0; i < nyx_pflash_dev_count; i++) {
+        if (!nyx_pflash_devs[i].pfl->ro) {
+            memcpy(buf + off, nyx_pflash_devs[i].pfl->storage,
+                   nyx_pflash_devs[i].len);
+            off += nyx_pflash_devs[i].len;
+        }
+    }
+}
+
+void
+nyx_pflash_snapshot_restore(const uint8_t *buf)
+{
+    uint64_t off = 0;
+    for (int i = 0; i < nyx_pflash_dev_count; i++) {
+        if (!nyx_pflash_devs[i].pfl->ro) {
+            memcpy(nyx_pflash_devs[i].pfl->storage, buf + off,
+                   nyx_pflash_devs[i].len);
+            off += nyx_pflash_devs[i].len;
+        }
+    }
+}
+
 static int pflash_post_load(void *opaque, int version_id);
 
 static const VMStateDescription vmstate_pflash = {
@@ -864,6 +922,7 @@ static void pflash_cfi01_realize(DeviceState *dev, Error **errp)
     pfl->cfi_table[0x3c] = 0x00;
 
     pfl->cfi_table[0x3f] = 0x01; /* Number of protection fields */
+    nyx_pflash_snapshot_register(pfl, total_len);
 }
 
 static void pflash_cfi01_system_reset(DeviceState *dev)
