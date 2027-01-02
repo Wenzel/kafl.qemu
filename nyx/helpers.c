@@ -29,9 +29,12 @@ void nyx_abort(const char *fmt, ...)
     va_end(ap);
 
     nyx_error("%s\n", msg);
-    set_abort_reason_auxiliary_buffer(GET_GLOBAL_STATE()->auxilary_buffer, msg,
-                                      msglen);
-    synchronization_lock();
+    /* NULL without -device nyx, and until nyx_realize() has set up the workdir */
+    if (GET_GLOBAL_STATE()->auxilary_buffer) {
+        set_abort_reason_auxiliary_buffer(GET_GLOBAL_STATE()->auxilary_buffer, msg,
+                                          msglen);
+        synchronization_lock();
+    }
     exit(1);
 }
 
