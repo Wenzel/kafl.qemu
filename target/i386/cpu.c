@@ -4499,13 +4499,15 @@ static void x86_cpuid_set_model_id(Object *obj, const char *model_id,
     correctly downgraded to it when the backdoor is the only path available,
     and the CPUID string keeps telling the guest the truth.
     */
-    if (strncmp(model_id, NYX_PT_CPU_MODEL, strlen(NYX_PT_CPU_MODEL)) == 0 &&
+    if (kvm_enabled() &&
+        strncmp(model_id, NYX_PT_CPU_MODEL, strlen(NYX_PT_CPU_MODEL)) == 0 &&
         kvm_nyx_no_pt_mode())
     {
         fprintf(stderr, "[QEMU-Nyx] Warning: Attempt to use unsupported CPU model (PT) without KVM-PT (Hint: use '-cpu kAFL64-Hypervisor-v2' instead)\n");
         model_id = NYX_NO_PT_CPU_MODEL;
     }
-    if (strncmp(model_id, NYX_NO_PT_CPU_MODEL, strlen(NYX_NO_PT_CPU_MODEL)) == 0 &&
+    if (kvm_enabled() &&
+        strncmp(model_id, NYX_NO_PT_CPU_MODEL, strlen(NYX_NO_PT_CPU_MODEL)) == 0 &&
         !kvm_nyx_no_pt_mode())
     {
         fprintf(stderr, "[QEMU-Nyx] Error: Attempt to use unsupported CPU model (NO-PT) with KVM-PT (Hint: use '-cpu kAFL64-Hypervisor-v1' instead)\n");
