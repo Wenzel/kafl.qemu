@@ -856,6 +856,17 @@ int handle_kafl_hypercall(struct kvm_run *run,
     int ret = -1;
     // nyx_debug("%s -> %ld\n", __func__, hypercall);
 
+    /*
+    Without -device nyx there is no aux buffer and no fuzzer to answer. Snapshot
+    hypercalls still work: pre-snapshots are created without the device.
+    */
+    if (!hypercall_enabled && hypercall != KVM_EXIT_KAFL_LOCK &&
+        hypercall != KVM_EXIT_KAFL_DEBUG_TMP_SNAPSHOT)
+    {
+        nyx_warn_once("ignoring hypercalls: no -device nyx\n");
+        return 0;
+    }
+
     // FIXME: ret is always 0. no default case.
     switch (hypercall) {
     case KVM_EXIT_KAFL_ACQUIRE:
